@@ -1,4 +1,4 @@
-name: Build AndroidBack
+name: Build AndroidBack (rootless)
 
 on:
   push:
@@ -7,12 +7,8 @@ on:
 jobs:
   build:
     runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        scheme: [rootless, rootful]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install dependencies
         run: brew install ldid dpkg make xz
@@ -28,15 +24,11 @@ jobs:
           git clone --depth=1 https://github.com/theos/sdks.git /tmp/sdks
           cp -R /tmp/sdks/*.sdk "$HOME/theos/sdks/"
 
-      - name: Build .deb
-        run: |
-          if [ "${{ matrix.scheme }}" = "rootless" ]; then
-            export THEOS_PACKAGE_SCHEME=rootless
-          fi
-          make clean package FINALPACKAGE=1
+      - name: Build rootless .deb
+        run: make clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
 
       - name: Upload .deb
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
-          name: AndroidBack-${{ matrix.scheme }}
+          name: AndroidBack-rootless
           path: packages/*.deb
