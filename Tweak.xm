@@ -32,7 +32,7 @@ typedef struct {
     BOOL enabled, left, right, fling, haptics, animation, exclusive, debug;
     CGFloat edge, trigger;
     int rootAction;   // 0 = домой, 1 = ничего
-    int homeMethod;   // 0 = авто, 1 = _simulateHomeButtonPress, 2 = clickedMenuButton, 3 = handleHomeButtonSinglePressUp
+    int homeMethod;   // 0 = авто, 1 = _simulateHomeButtonPressWithCompletion:, 2 = coordinator handleHomeButtonPress, 3 = _returnToHomeScreenWithCompletion:
 } ABPrefs;
 
 static ABPrefs gP = { YES, YES, YES, YES, YES, YES, YES, NO, 28.0, 80.0, 0, 0 };
@@ -114,10 +114,23 @@ static id ABShared(NSString *cn, NSString *sel) {
 }
 
 static BOOL ABTrySel(id target, NSString *selName) {
-    SEL s = NSSelectorFromString(selName);
-    if (target && [target respondsToSelector:s]) {
+    SEL sel = NSSelectorFromString(selName);
+    if (target && [target respondsToSelector:sel]) {
         ABLog(@"вызов -[%@ %@]", NSStringFromClass([target class]), selName);
-        ((void (*)(id, SEL))objc_msgSend)(target, s);
+        ((void (*)(id, SEL))objc_msgSend)(target, sel);
+        return YES;
+    }
+    ABLog(@"нет селектора %@ у %@", selName, target ? NSStringFromClass([target class]) : @"(nil)");
+    return NO;
+}
+
+// вариант с одним аргументом-блоком completion
+static BOOL ABTrySelBlock(id target, NSString *selName) {
+    SEL sel = NSSelectorFromString(selName);
+    if (target && [target respondsToSelector:sel]) {
+        ABLog(@"вызов -[%@ %@]", NSStringFromClass([target class]), selName);
+        void (^done)(void) = ^{ ABLog(@"%@ completion", selName); };
+        ((void (*)(id, SEL, id))objc_msgSend)(target, sel, done);
         return YES;
     }
     ABLog(@"нет селектора %@ у %@", selName, target ? NSStringFromClass([target class]) : @"(nil)");
@@ -148,13 +161,14 @@ static void ABDumpAll(void) {
 
 static void ABGoHome(void) {
     UIApplication *app = [UIApplication sharedApplication];
-    id uiCtl = ABShared(@"SBUIController", @"sharedInstance");
+    id coord = ABShared(@"SBMainSwitcherControllerCoordinator", @"sharedInstance");
+    if (!coord) coord = ABShared(@"SBMainSwitcherControllerCoordinator", @"sharedInstanceIfExists");
     int m = gP.homeMethod;
     ABLog(@"ABGoHome, метод=%d", m);
 
-    if ((m == 0 || m == 1) && ABTrySel(app,   @"_simulateHomeButtonPress"))     return;
-    if ((m == 0 || m == 2) && ABTrySel(uiCtl, @"clickedMenuButton"))            return;
-    if ((m == 0 || m == 3) && ABTrySel(uiCtl, @"handleHomeButtonSinglePressUp")) return;
+    if ((m == 0 || m == 1) && ABTrySelBlock(app, @"_simulateHomeButtonPressWithCompletion:")) return;
+    if ((m == 0 || m == 2) && ABTrySel(coord,    @"handleHomeButtonPress"))                    return;
+    if ((m == 0 || m == 3) && ABTrySelBlock(app, @"_returnToHomeScreenWithCompletion:"))       return;
 
     ABLog(@"ни один способ выхода не сработал");
     ABDumpAll();
@@ -251,25 +265,6 @@ static void ABPerformBack(UIWindow *win) {
 
     // 6. Корневой экран
     if (gP.rootAction == 0) notify_post(AB_HOME_NOTIFY);
-}
-
-#pragma mark - Форма "пузыря"
-
-static UIBezierPath *ABPath(BOOL left, CGFloat W, CGFloat y, CGFloat depth) {
-    CGFloat h = 44.0 + depth * 0.6;
-    CGFloat k = 0.5;
-#define X(v) (left ? (v) : (W - (v)))
-    UIBezierPath *p = [UIBezierPath bezierPath];
-    [p moveToPoint:CGPointMake(X(0), y - h)];
-    [p addCurveToPoint:CGPointMake(X(depth), y)
-         controlPoint1:CGPointMake(X(0),     y - h * k)
-         controlPoint2:CGPointMake(X(depth), y - h * k)];
-    [p addCurveToPoint:CGPointMake(X(0), y + h)
-         controlPoint1:CGPointMake(X(depth), y + h * k)
-         controlPoint2:CGPointMake(X(0),     y + h * k)];
-    [p closePath];
-#undef X
-    return p;
 }
 
 #pragma mark - Собственный распознаватель жеста от края
@@ -387,7 +382,6 @@ static UIBezierPath *ABPath(BOOL left, CGFloat W, CGFloat y, CGFloat depth) {
 
 @interface ABHandler : NSObject <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UIView *overlay;
-@property (nonatomic, strong) CAShapeLayer *bump;
 @property (nonatomic, strong) UIImageView *arrow;
 @property (nonatomic, strong) UIImpactFeedbackGenerator *haptic;
 @property (nonatomic, assign) BOOL left;
@@ -407,7 +401,7 @@ static UIBezierPath *ABPath(BOOL left, CGFloat W, CGFloat y, CGFloat depth) {
 
 - (void)beginInWindow:(UIWindow *)win left:(BOOL)left {
     [self.overlay removeFromSuperview];
-    self.overlay = nil; self.bump = nil; self.arrow = nil;
+    self.overlay = nil; self.arrow = nil;
     self.left = left;
     self.reached = NO;
 
@@ -420,35 +414,30 @@ static UIBezierPath *ABPath(BOOL left, CGFloat W, CGFloat y, CGFloat depth) {
     if (!gP.animation) return;
 
     BOOL dark = win.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-    UIColor *bg = dark ? [UIColor colorWithWhite:0.92 alpha:0.94] : [UIColor colorWithWhite:0.12 alpha:0.94];
-    UIColor *fg = dark ? [UIColor blackColor] : [UIColor whiteColor];
+    UIColor *fg = dark ? [UIColor whiteColor] : [UIColor blackColor];
+    UIColor *sh = dark ? [UIColor blackColor] : [UIColor whiteColor];
 
     UIView *o = [[UIView alloc] initWithFrame:win.bounds];
     o.userInteractionEnabled = NO;
     o.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
 
-    CAShapeLayer *s = [CAShapeLayer layer];
-    s.frame = o.bounds;
-    s.fillColor = bg.CGColor;
-    s.shadowColor = [UIColor blackColor].CGColor;
-    s.shadowOpacity = 0.25;
-    s.shadowRadius = 6;
-    s.shadowOffset = CGSizeMake(0, 2);
-    [o.layer addSublayer:s];
-
     UIImageSymbolConfiguration *cfg =
-        [UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightSemibold];
+        [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightBold];
     UIImage *img = [UIImage systemImageNamed:(left ? @"chevron.left" : @"chevron.right") withConfiguration:cfg];
     UIImageView *arrow = [[UIImageView alloc] initWithImage:img];
     arrow.tintColor = fg;
     arrow.alpha = 0;
+    // тонкая тень в противоположном цвете, чтобы стрелка читалась на любом фоне
+    arrow.layer.shadowColor = sh.CGColor;
+    arrow.layer.shadowOpacity = 0.6;
+    arrow.layer.shadowRadius = 3;
+    arrow.layer.shadowOffset = CGSizeZero;
     [o addSubview:arrow];
 
     [win addSubview:o];
     [win bringSubviewToFront:o];
 
     self.overlay = o;
-    self.bump = s;
     self.arrow = arrow;
 }
 
@@ -469,11 +458,6 @@ static UIBezierPath *ABPath(BOOL left, CGFloat W, CGFloat y, CGFloat depth) {
 
     CGFloat depth = kMaxDepth * (1.0 - (1.0 - p) * (1.0 - p));
 
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    self.bump.path = ABPath(self.left, W, y, depth).CGPath;
-    [CATransaction commit];
-
     CGFloat ax = self.left ? depth * 0.5 : W - depth * 0.5;
     self.arrow.center = CGPointMake(ax, y);
     self.arrow.alpha = MIN(1.0, depth / 26.0);
@@ -483,23 +467,9 @@ static UIBezierPath *ABPath(BOOL left, CGFloat W, CGFloat y, CGFloat depth) {
 
 - (void)finish:(BOOL)fire {
     UIView *o = self.overlay;
-    CAShapeLayer *s = self.bump;
     UIImageView *arrow = self.arrow;
-    BOOL left = self.left;
-    self.overlay = nil; self.bump = nil; self.arrow = nil; self.haptic = nil;
+    self.overlay = nil; self.arrow = nil; self.haptic = nil;
     if (!o) return;
-
-    CGFloat W = o.bounds.size.width;
-    CGFloat y = arrow.center.y;
-    UIBezierPath *end = ABPath(left, W, y, 0);
-
-    CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"path"];
-    a.fromValue = (__bridge id)s.path;
-    a.toValue = (__bridge id)end.CGPath;
-    a.duration = fire ? 0.18 : 0.26;
-    a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-    s.path = end.CGPath;
-    [s addAnimation:a forKey:@"retract"];
 
     [UIView animateWithDuration:(fire ? 0.18 : 0.22) animations:^{
         arrow.alpha = 0;
