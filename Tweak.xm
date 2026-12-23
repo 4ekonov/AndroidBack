@@ -15,6 +15,7 @@
 #import <objc/message.h>
 #import <notify.h>
 #import <dlfcn.h>
+#import <unistd.h>
 #import <math.h>
 #import <mach/mach_time.h>
 
@@ -22,6 +23,7 @@
 #define AB_PREFS_NOTIFY "com.androidback.tweak/ReloadPrefs"
 #define AB_HOME_NOTIFY  "com.androidback.gohome"
 #define AB_HID_NOTIFY   "com.androidback.hid"
+#define AB_REPORT_NOTIFY "com.androidback.report"
 #define AB_TAG          0x41424B
 #define AB_LOG_PATH     @"/var/tmp/AndroidBack.log"
 
@@ -44,7 +46,7 @@ typedef struct {
     BOOL universal;   // эмуляция родного свайпа назад, если ничего не нашлось
 } ABPrefs;
 
-static ABPrefs gP = { YES, YES, YES, YES, YES, YES, YES, NO, 28.0, 80.0, 0, 0, 24.0, 0, NO };
+static ABPrefs gP = { YES, YES, YES, YES, YES, YES, YES, NO, 28.0, 80.0, 0, 0, 24.0, 0, YES };
 
 static id ABGet(NSString *key) {
     CFPropertyListRef v = CFPreferencesCopyAppValue((__bridge CFStringRef)key, CFSTR(AB_DOMAIN));
@@ -75,7 +77,7 @@ static void ABLoadPrefs(void) {
     gP.homeMethod = (int)ABNum(@"homeMethod", 0);
     gP.arrowOffset = MAX(0.0, MIN(80.0, ABNum(@"arrowOffset", 24.0)));
     gP.exitMode = (int)ABNum(@"exitMode", 0);
-    gP.universal = ABBool(@"universal", NO);
+    gP.universal = ABBool(@"universal", YES);
 
     gAppExcluded = NO;
     NSString *ex = ABGet(@"excluded");
@@ -251,19 +253,23 @@ static void ABHIDAfter(double sec, dispatch_block_t b) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(sec * NSEC_PER_SEC)), dispatch_get_main_queue(), b);
 }
 
-// Свайп от левого края вправо, как делает палец
-static void ABHIDSwipeBack(void) {
+// Перетаскивание пальцем из (x0,y0) в (x1,y1), координаты нормализованы
+static void ABHIDDrag(double x0, double y0, double x1, double y1, double dur) {
     if (!ABHIDInit()) { ABLog(@"HID недоступен"); return; }
-    ABLog(@"эмуляция свайпа назад");
-    const double y = 0.5, x0 = 0.008, span = 0.70, dur = 0.24;
     const int steps = 14;
-    ABHIDSend(x0, y, 0);
+    ABHIDSend(x0, y0, 0);
     for (int i = 1; i <= steps; i++) {
         double k = (double)i / steps;
         double e = 1.0 - (1.0 - k) * (1.0 - k);
-        ABHIDAfter(0.02 + dur * k, ^{ ABHIDSend(x0 + span * e, y, 1); });
+        ABHIDAfter(0.02 + dur * k, ^{ ABHIDSend(x0 + (x1 - x0) * e, y0 + (y1 - y0) * e, 1); });
     }
-    ABHIDAfter(0.02 + dur + 0.03, ^{ ABHIDSend(x0 + span, y, 2); });
+    ABHIDAfter(0.02 + dur + 0.03, ^{ ABHIDSend(x1, y1, 2); });
+}
+
+// Свайп от левого края вправо, как делает палец
+static void ABHIDSwipeBack(void) {
+    ABLog(@"эмуляция свайпа назад");
+    ABHIDDrag(0.008, 0.5, 0.708, 0.5, 0.24);
 }
 
 static void ABHIDTap(double nx, double ny) {
@@ -271,6 +277,36 @@ static void ABHIDTap(double nx, double ny) {
     ABLog(@"эмуляция тапа %.3f %.3f", nx, ny);
     ABHIDSend(nx, ny, 0);
     ABHIDAfter(0.06, ^{ ABHIDSend(nx, ny, 2); });
+}
+
+static NSString *ABStepName(int c) {
+    switch (c) {
+        case 1: return @"закрыта клавиатура";
+        case 2: return @"UIKit (pop/dismiss/поиск/web)";
+        case 3: return @"pop найденного UINavigationController";
+        case 4: return @"нажата кнопка назад/закрыть";
+        case 5: return @"эмуляция свайпа назад СРАБОТАЛА";
+        case 6: return @"тап над панелью СРАБОТАЛ";
+        case 7: return @"свайп вниз по оверлею СРАБОТАЛ";
+        case 8: return @"ничего не нашлось -> выход домой";
+    }
+    return @"?";
+}
+
+static void ABRegisterReportListener(void) {
+    static int tok;
+    notify_register_dispatch(AB_REPORT_NOTIFY, &tok, dispatch_get_main_queue(), ^(int t) {
+        uint64_t st = 0;
+        notify_get_state(t, &st);
+        int code = (int)(st & 0xFF);
+        int pid = (int)(st >> 8);
+        char path[1024] = {0};
+        static int (*pidpath)(int, void *, uint32_t);
+        if (!pidpath) pidpath = (__typeof__(pidpath))dlsym(RTLD_DEFAULT, "proc_pidpath");
+        if (pidpath) pidpath(pid, path, sizeof(path));
+        NSString *p = [NSString stringWithUTF8String:path] ?: @"?";
+        ABLog(@"[отчёт] %@: %@", [p lastPathComponent], ABStepName(code));
+    });
 }
 
 static void ABRegisterHIDListener(void) {
@@ -282,7 +318,9 @@ static void ABRegisterHIDListener(void) {
         double nx = (double)(st & 0xFFFF) / 65535.0;
         double ny = (double)((st >> 16) & 0xFFFF) / 65535.0;
         ABLog(@"hid cmd=%d nx=%.3f ny=%.3f", cmd, nx, ny);
-        if (cmd == 2) ABHIDTap(nx, ny); else ABHIDSwipeBack();
+        if (cmd == 2) ABHIDTap(nx, ny);
+        else if (cmd == 3) { ABLog(@"эмуляция свайпа вниз"); ABHIDDrag(nx, ny, nx, MIN(0.92, ny + 0.5), 0.22); }
+        else ABHIDSwipeBack();
     });
 }
 
@@ -633,42 +671,113 @@ static UIView *ABFindSheet(UIView *v, UIWindow *win, int depth) {
     return nil;
 }
 
+static void ABReport(int code) {
+    if (!gP.debug) return;
+    static int token = -1;
+    if (token < 0 && notify_register_check(AB_REPORT_NOTIFY, &token) != NOTIFY_STATUS_OK) { token = -1; return; }
+    notify_set_state(token, ((uint64_t)getpid() << 8) | (uint64_t)code);
+    notify_post(AB_REPORT_NOTIFY);
+}
+
+static void ABAfter(double sec, dispatch_block_t b) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(sec * NSEC_PER_SEC)), dispatch_get_main_queue(), b);
+}
+
+// Контроллеры, которые не подключены как дочерние: ищем по иерархии вью, спереди назад
+static BOOL ABBackViaViews(UIView *v, UIWindow *win, int depth, int *budget) {
+    if (depth > 60 || (*budget)-- <= 0 || v.hidden || v.alpha < 0.01 || v.tag == AB_TAG) return NO;
+    for (UIView *sub in [v.subviews reverseObjectEnumerator]) {
+        if (ABBackViaViews(sub, win, depth + 1, budget)) return YES;
+    }
+    UIResponder *r = v.nextResponder;
+    if ([r isKindOfClass:[UINavigationController class]] && ((UIViewController *)r).view == v) {
+        UINavigationController *n = (UINavigationController *)r;
+        if (n.viewControllers.count > 1 && ABVCVisible(n, win)) {
+            [n popViewControllerAnimated:YES];
+            return YES;
+        }
+    }
+    return NO;
+}
+
+// Полноэкранная вьюшка, добавленная прямо в окно (лайтбоксы, просмотр фото и т.п.)
+static UIView *ABFindWindowOverlay(UIWindow *win) {
+    UIView *rootView = win.rootViewController.view;
+    CGFloat area = win.bounds.size.width * win.bounds.size.height;
+    for (UIView *v in [win.subviews reverseObjectEnumerator]) {
+        if (v == rootView || v.tag == AB_TAG || v.hidden || v.alpha < 0.05) continue;
+        NSString *cn = NSStringFromClass([v class]);
+        if ([cn hasPrefix:@"UITransition"] || [cn hasPrefix:@"UILayoutContainer"] ||
+            [cn hasPrefix:@"UIDropShadow"] || [cn hasPrefix:@"_UI"]) continue;
+        CGRect r = CGRectIntersection(v.frame, win.bounds);
+        if (!CGRectIsNull(r) && r.size.width * r.size.height >= area * 0.8) return v;
+    }
+    return nil;
+}
+
 static BOOL gReplayBusy = NO;
 static NSTimeInterval gReplayStart = 0;
+
+static void ABOverlayStage(UIWindow *w) {
+    if (ABFindWindowOverlay(w)) {
+        NSUInteger fp = ABFingerprint(w);
+        ABDebugToast(w, @"свайп вниз");
+        ABSendCmd(3, 0.5, 0.3);
+        __weak UIWindow *ww = w;
+        ABAfter(0.6, ^{
+            UIWindow *w3 = ww;
+            gReplayBusy = NO;
+            if (!w3) return;
+            if (ABFingerprint(w3) != fp) { ABReport(7); return; }
+            ABReport(8);
+            ABRootAction(w3);
+        });
+        return;
+    }
+    gReplayBusy = NO;
+    ABReport(8);
+    ABRootAction(w);
+}
 
 static void ABReplayChain(UIWindow *win) {
     NSTimeInterval nowT = [NSProcessInfo processInfo].systemUptime;
     if (gReplayBusy && nowT - gReplayStart > 4.0) gReplayBusy = NO;   // защита от залипания
     if (!gP.universal || gReplayBusy || win.bounds.size.width > win.bounds.size.height) {
+        ABReport(8);
         ABRootAction(win);
         return;
     }
     gReplayBusy = YES;
     gReplayStart = nowT;
-    ABDebugToast(win, @"эмуляция свайпа");
     __weak UIWindow *weakWin = win;
     NSUInteger fp0 = ABFingerprint(win);
+    ABDebugToast(win, @"эмуляция свайпа");
 
     // а) родной свайп от левого края (его понимает почти любое приложение)
     ABSendCmd(1, 0, 0.5);
 
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    ABAfter(0.6, ^{
         UIWindow *w = weakWin;
-        if (!w || ABFingerprint(w) != fp0) { gReplayBusy = NO; return; }   // приложение вернулось назад само
+        if (!w) { gReplayBusy = NO; return; }
+        if (ABFingerprint(w) != fp0) { ABReport(5); gReplayBusy = NO; return; }   // приложение вернулось назад само
 
-        // б) нижняя панель: тап по области над ней (закрывает комментарии и шиты)
+        // б) нижняя панель: тап по области над ней (комментарии, шиты)
         UIView *sheet = ABFindSheet(w, w, 0);
-        if (!sheet) { gReplayBusy = NO; ABRootAction(w); return; }
-        CGRect r = [sheet convertRect:sheet.bounds toView:w];
-        NSUInteger fp1 = ABFingerprint(w);
-        ABSendCmd(2, 0.5, (r.origin.y / 2.0) / w.bounds.size.height);
-
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            UIWindow *w2 = weakWin;
-            gReplayBusy = NO;
-            if (!w2 || ABFingerprint(w2) != fp1) return;
-            ABRootAction(w2);
-        });
+        if (sheet) {
+            CGRect r = [sheet convertRect:sheet.bounds toView:w];
+            NSUInteger fp1 = ABFingerprint(w);
+            ABDebugToast(w, @"тап над панелью");
+            ABSendCmd(2, 0.5, (r.origin.y / 2.0) / w.bounds.size.height);
+            ABAfter(0.6, ^{
+                UIWindow *w2 = weakWin;
+                if (!w2) { gReplayBusy = NO; return; }
+                if (ABFingerprint(w2) != fp1) { ABReport(6); gReplayBusy = NO; return; }
+                ABOverlayStage(w2);
+            });
+            return;
+        }
+        // в) полноэкранный оверлей (просмотр фото): свайп вниз
+        ABOverlayStage(w);
     });
 }
 
@@ -679,13 +788,23 @@ static void ABPerformBack(UIWindow *win) {
     UIResponder *fr = ABFirstResponder();
     if (fr && [fr conformsToProtocol:@protocol(UIKeyInput)]) {
         ABDebugToast(win, @"клавиатура");
+        ABReport(1);
         [win endEditing:YES];
         return;
     }
 
-    // 1. Стандартные контроллеры UIKit
+    // 1. Стандартные контроллеры UIKit (рекурсивно)
     if (ABBackInside(win.rootViewController, win, 0)) {
         ABDebugToast(win, @"UIKit");
+        ABReport(2);
+        return;
+    }
+
+    // 1б. Контроллеры навигации, найденные по иерархии вью (нестандартные контейнеры)
+    int vb = 8000;
+    if (ABBackViaViews(win, win, 0, &vb)) {
+        ABDebugToast(win, @"pop (по вью)");
+        ABReport(3);
         return;
     }
 
@@ -697,16 +816,17 @@ static void ABPerformBack(UIWindow *win) {
         if (ABActivate(btn)) {
             ABDebugToast(win, @"кнопка");
             __weak UIWindow *ww = win;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            ABAfter(0.5, ^{
                 UIWindow *w = ww;
-                if (!w || ABFingerprint(w) != fp0) return;
+                if (!w) return;
+                if (ABFingerprint(w) != fp0) { ABReport(4); return; }
                 ABReplayChain(w);
             });
             return;
         }
     }
 
-    // 3. Универсально: родной свайп назад / закрытие панели, иначе выход
+    // 3. Универсально: родной свайп назад / панель / оверлей, иначе выход
     if (gP.debug) ABCopyDump(win);
     ABReplayChain(win);
 }
@@ -1021,6 +1141,7 @@ static void ABAttach(UIWindow *w) {
             gIsSpringBoard = YES;
             ABRegisterHomeListener();
             ABRegisterHIDListener();
+            ABRegisterReportListener();
             ABRegisterPrefsNotify();
             ABLog(@"загружен в SpringBoard");
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
