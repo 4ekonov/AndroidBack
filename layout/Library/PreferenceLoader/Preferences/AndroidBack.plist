@@ -1,3 +1,400 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>entry</key><dict><key>cell</key><string>PSLinkCell</string><key>label</key><string>AndroidBack</string></dict><key>items</key><array><dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>AndroidBack</string><key>footerText</key><string>Свайп от левого или правого края = «Назад», как в Android.</string></dict><dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>Включить твик</string><key>key</key><string>enabled</string><key>default</key><true/><key>defaults</key><string>com.androidback.tweak</string><key>PostNotification</key><string>com.androidback.tweak/ReloadPrefs</string></dict><dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>Края</string></dict><dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>Левый край</string><key>key</key><string>leftEdge</string><key>default</key><true/><key>defaults</key><string>com.androidback.tweak</string><key>PostNotification</key><string>com.androidback.tweak/ReloadPrefs</string></dict><dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>Правый край</string><key>key</key><string>rightEdge</string><key>default</key><true/><key>defaults</key><string>com.androidback.tweak</string><key>PostNotification</key><string>com.androidback.tweak/ReloadPrefs</string></dict><dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>Ширина зоны у края (pt)</string><key>footerText</key><string>Чем больше, тем проще попасть пальцем. По умолчанию 28.</string></dict><dict><key>cell</key><string>PSSliderCell</string><key>key</key><string>edgeWidth</string><key>min</key><real>10.0</real><key>max</key><real>60.0</real><key>default</key><real>28.0</real><key>showValue</key><true/><key>isContinuous</key><false/><key>defaults</key><string>com.androidback.tweak</string><key>PostNotification</key><string>com.androidback.tweak/ReloadPrefs</string></dict><dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>Дистанция срабатывания (pt)</string><key>footerText</key><string>Сколько нужно протянуть, чтобы «Назад» сработал при отпускании. По умолчанию 80.</string></dict><dict><key>cell</key><string>PSSliderCell</string><key>key</key><string>trigger</string><key>min</key><real>40.0</real><key>max</key><real>160.0</real><key>default</key><real>80.0</real><key>showValue</key><true/><key>isContinuous</key><false/><key>defaults</key><string>com.androidback.tweak</string><key>PostNotification</key><string>com.androidback.tweak/ReloadPrefs</string></dict><dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>Быстрый флик</string><key>footerText</key><string>Срабатывать на короткий быстрый свайп, даже если дистанция не набрана.</string></dict><dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>Флик срабатывает</string><key>key</key><string>fling</string><key>default</key><true/><key>defaults</key><string>com.androidback.tweak</string><key>PostNotification</key><string>com.androidback.tweak/ReloadPrefs</string></dict><dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>Режим работы</string><key>footerText</key><string>Приоритет: жест забирает касание у приложения (как в Android). Совместно: жест не мешает приложению, но его собственные боковые жесты тоже сработают.</string></dict><dict><key>cell</key><string>PSSegmentCell</string><key>key</key><string>mode</string><key>validTitles</key><array><string>Приоритет</string><string>Совместно</string></array><key>validValues</key><array><integer>0</integer><integer>1</integer></array><key>default</key><integer>0</integer><key>defaults</key><string>com.androidback.tweak</string><key>PostNotification</key><string>com.androidback.tweak/ReloadPrefs</string></dict><dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>Универсальный режим</string><key>footerText</key><string>Если «Назад» не нашёлся стандартными средствами (приложения со своей навигацией: Telegram, TikTok и т.п.), твик сам воспроизводит родной свайп от левого края и закрывает нижние панели (комментарии), а выходит домой только если экран не изменился. Работает через SpringBoard, нужен respring.</string></dict><dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>Эмулировать родной свайп назад</string><key>key</key><string>universal</string><key>default</key><true/><key>defaults</key><string>com.androidback.tweak</string><key>PostNotification</key><string>com.androidback.tweak/ReloadPrefs</string></dict><dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>Анимация</string></dict><dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>Показывать анимацию</string><key>key</key><string>animation</string><key>default</key><true/><key>defaults</key><string>com.androidback.tweak</string><key>PostNotification</key><string>com.androidback.tweak/ReloadPrefs</string></dict><dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>Вибрация при достижении порога</string><key>key</key><string>haptics</string><key>default</key><true/><key>defaults</key><string>com.androidback.tweak</string><key>PostNotification</key><string>com.androidback.tweak/ReloadPrefs</string></dict><dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>Отступ стрелки от края (pt)</string><key>footerText</key><string>Насколько дальше от края экрана рисуется стрелка. По умолчанию 24.</string></dict><dict><key>cell</key><string>PSSliderCell</string><key>key</key><string>arrowOffset</string><key>min</key><real>0.0</real><key>max</key><real>80.0</real><key>default</key><real>24.0</real><key>showValue</key><true/><key>isContinuous</key><false/><key>defaults</key><string>com.androidback.tweak</string><key>PostNotification</key><string>com.androidback.tweak/ReloadPrefs</string></dict><dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>Корневой экран</string><key>footerText</key><string>Что делать, когда вернуться некуда.</string></dict><dict><key>cell</key><string>PSLinkListCell</string><key>detail</key><string>PSListItemsController</string><key>label</key><string>Действие</string><key>key</key><string>rootAction</string><key>validTitles</key><array><string>Выйти на домашний экран</string><string>Ничего не делать</string></array><key>validValues</key><array><integer>0</integer><integer>1</integer></array><key>default</key><integer>0</integer><key>defaults</key><string>com.androidback.tweak</string><key>PostNotification</key><string>com.androidback.tweak/ReloadPrefs</string></dict><dict><key>cell</key><string>PSLinkListCell</string><key>detail</key><string>PSListItemsController</string><key>label</key><string>Подтверждение выхода</string><key>key</key><string>exitMode</string><key>validTitles</key><array><string>Выходить сразу</string><string>Двойной свайп</string></array><key>validValues</key><array><integer>0</integer><integer>1</integer></array><key>default</key><integer>0</integer><key>defaults</key><string>com.androidback.tweak</string><key>PostNotification</key><string>com.androidback.tweak/ReloadPrefs</string></dict><dict><key>cell</key><string>PSLinkListCell</string><key>detail</key><string>PSListItemsController</string><key>label</key><string>Способ выхода домой</string><key>key</key><string>homeMethod</string><key>validTitles</key><array><string>Авто</string><string>1: SpringBoard _simulateHomeButtonPress</string><string>2: Switcher handleHomeButtonPress</string><string>3: SpringBoard _returnToHomeScreen</string></array><key>validValues</key><array><integer>0</integer><integer>1</integer><integer>2</integer><integer>3</integer></array><key>default</key><integer>0</integer><key>defaults</key><string>com.androidback.tweak</string><key>PostNotification</key><string>com.androidback.tweak/ReloadPrefs</string></dict><dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>Исключения</string><key>footerText</key><string>Bundle ID приложений через запятую, где твик не должен работать вообще.</string></dict><dict><key>cell</key><string>PSEditTextCell</string><key>label</key><string>Приложения</string><key>key</key><string>excluded</string><key>default</key><string></string><key>placeholder</key><string>com.example.app</string><key>defaults</key><string>com.androidback.tweak</string><key>PostNotification</key><string>com.androidback.tweak/ReloadPrefs</string></dict><dict><key>cell</key><string>PSGroupCell</string><key>label</key><string>Отладка</string><key>footerText</key><string>Если «Назад» ничего не нашёл, в буфер обмена копируется диагностика (дерево экранов и кнопки). Лог SpringBoard пишется в /var/tmp/AndroidBack.log (после включения сделайте respring).</string></dict><dict><key>cell</key><string>PSSwitchCell</string><key>label</key><string>Диагностика и лог</string><key>key</key><string>debug</string><key>default</key><false/><key>defaults</key><string>com.androidback.tweak</string><key>PostNotification</key><string>com.androidback.tweak/ReloadPrefs</string></dict></array></dict></plist>
+<plist version="1.0">
+<dict>
+	<key>entry</key>
+	<dict>
+		<key>cell</key>
+		<string>PSLinkCell</string>
+		<key>label</key>
+		<string>AndroidBack</string>
+	</dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Свайп от левого или правого края = «Назад», как в Android.</string>
+			<key>label</key>
+			<string>AndroidBack</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.androidback.tweak/ReloadPrefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.androidback.tweak</string>
+			<key>key</key>
+			<string>enabled</string>
+			<key>label</key>
+			<string>Включить твик</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Края</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.androidback.tweak/ReloadPrefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.androidback.tweak</string>
+			<key>key</key>
+			<string>leftEdge</string>
+			<key>label</key>
+			<string>Левый край</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.androidback.tweak/ReloadPrefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.androidback.tweak</string>
+			<key>key</key>
+			<string>rightEdge</string>
+			<key>label</key>
+			<string>Правый край</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Чем больше, тем проще попасть пальцем. По умолчанию 28.</string>
+			<key>label</key>
+			<string>Ширина зоны у края (pt)</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.androidback.tweak/ReloadPrefs</string>
+			<key>cell</key>
+			<string>PSSliderCell</string>
+			<key>default</key>
+			<real>28.0</real>
+			<key>defaults</key>
+			<string>com.androidback.tweak</string>
+			<key>isContinuous</key>
+			<false/>
+			<key>key</key>
+			<string>edgeWidth</string>
+			<key>max</key>
+			<real>60.0</real>
+			<key>min</key>
+			<real>10.0</real>
+			<key>showValue</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Сколько нужно протянуть, чтобы «Назад» сработал при отпускании. По умолчанию 80.</string>
+			<key>label</key>
+			<string>Дистанция срабатывания (pt)</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.androidback.tweak/ReloadPrefs</string>
+			<key>cell</key>
+			<string>PSSliderCell</string>
+			<key>default</key>
+			<real>80.0</real>
+			<key>defaults</key>
+			<string>com.androidback.tweak</string>
+			<key>isContinuous</key>
+			<false/>
+			<key>key</key>
+			<string>trigger</string>
+			<key>max</key>
+			<real>160.0</real>
+			<key>min</key>
+			<real>40.0</real>
+			<key>showValue</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Срабатывать на короткий быстрый свайп, даже если дистанция не набрана.</string>
+			<key>label</key>
+			<string>Быстрый флик</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.androidback.tweak/ReloadPrefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.androidback.tweak</string>
+			<key>key</key>
+			<string>fling</string>
+			<key>label</key>
+			<string>Флик срабатывает</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Приоритет: жест забирает касание у приложения (как в Android). Совместно: жест не мешает приложению, но его собственные боковые жесты тоже сработают.</string>
+			<key>label</key>
+			<string>Режим работы</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.androidback.tweak/ReloadPrefs</string>
+			<key>cell</key>
+			<string>PSSegmentCell</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.androidback.tweak</string>
+			<key>key</key>
+			<string>mode</string>
+			<key>validTitles</key>
+			<array>
+				<string>Приоритет</string>
+				<string>Совместно</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>ЭКСПЕРИМЕНТАЛЬНО. Если «Назад» не нашёлся стандартными средствами (Telegram, TikTok и т.п.), твик через SpringBoard воспроизводит родной свайп от левого края и закрывает нижние панели, а выходит домой только если экран не изменился. Включайте после того, как убедитесь, что обычный жест работает. Нужен respring.</string>
+			<key>label</key>
+			<string>Универсальный режим</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.androidback.tweak/ReloadPrefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.androidback.tweak</string>
+			<key>key</key>
+			<string>universal</string>
+			<key>label</key>
+			<string>Эмулировать родной свайп назад</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>label</key>
+			<string>Анимация</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.androidback.tweak/ReloadPrefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.androidback.tweak</string>
+			<key>key</key>
+			<string>animation</string>
+			<key>label</key>
+			<string>Показывать анимацию</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.androidback.tweak/ReloadPrefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.androidback.tweak</string>
+			<key>key</key>
+			<string>haptics</string>
+			<key>label</key>
+			<string>Вибрация при достижении порога</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Насколько дальше от края экрана рисуется стрелка. По умолчанию 24.</string>
+			<key>label</key>
+			<string>Отступ стрелки от края (pt)</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.androidback.tweak/ReloadPrefs</string>
+			<key>cell</key>
+			<string>PSSliderCell</string>
+			<key>default</key>
+			<real>24.0</real>
+			<key>defaults</key>
+			<string>com.androidback.tweak</string>
+			<key>isContinuous</key>
+			<false/>
+			<key>key</key>
+			<string>arrowOffset</string>
+			<key>max</key>
+			<real>80.0</real>
+			<key>min</key>
+			<real>0.0</real>
+			<key>showValue</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Что делать, когда вернуться некуда.</string>
+			<key>label</key>
+			<string>Корневой экран</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.androidback.tweak/ReloadPrefs</string>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.androidback.tweak</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>key</key>
+			<string>rootAction</string>
+			<key>label</key>
+			<string>Действие</string>
+			<key>validTitles</key>
+			<array>
+				<string>Выйти на домашний экран</string>
+				<string>Ничего не делать</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.androidback.tweak/ReloadPrefs</string>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.androidback.tweak</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>key</key>
+			<string>exitMode</string>
+			<key>label</key>
+			<string>Подтверждение выхода</string>
+			<key>validTitles</key>
+			<array>
+				<string>Выходить сразу</string>
+				<string>Двойной свайп</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.androidback.tweak/ReloadPrefs</string>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>default</key>
+			<integer>0</integer>
+			<key>defaults</key>
+			<string>com.androidback.tweak</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>key</key>
+			<string>homeMethod</string>
+			<key>label</key>
+			<string>Способ выхода домой</string>
+			<key>validTitles</key>
+			<array>
+				<string>Авто</string>
+				<string>1: SpringBoard _simulateHomeButtonPress</string>
+				<string>2: Switcher handleHomeButtonPress</string>
+				<string>3: SpringBoard _returnToHomeScreen</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<integer>0</integer>
+				<integer>1</integer>
+				<integer>2</integer>
+				<integer>3</integer>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Bundle ID приложений через запятую, где твик не должен работать вообще.</string>
+			<key>label</key>
+			<string>Исключения</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.androidback.tweak/ReloadPrefs</string>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>default</key>
+			<string></string>
+			<key>defaults</key>
+			<string>com.androidback.tweak</string>
+			<key>key</key>
+			<string>excluded</string>
+			<key>label</key>
+			<string>Приложения</string>
+			<key>placeholder</key>
+			<string>com.example.app</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>При включении на каждый свайп показывается подсказка, какой путь выбран (клавиатура, UIKit, кнопка, эмуляция, домой). Если «Назад» ничего не нашёл, диагностика копируется в буфер обмена. Лог SpringBoard: /var/tmp/AndroidBack.log.</string>
+			<key>label</key>
+			<string>Отладка</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.androidback.tweak/ReloadPrefs</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.androidback.tweak</string>
+			<key>key</key>
+			<string>debug</string>
+			<key>label</key>
+			<string>Диагностика, лог и подсказки</string>
+		</dict>
+	</array>
+</dict>
+</plist>

@@ -44,7 +44,7 @@ typedef struct {
     BOOL universal;   // эмуляция родного свайпа назад, если ничего не нашлось
 } ABPrefs;
 
-static ABPrefs gP = { YES, YES, YES, YES, YES, YES, YES, NO, 28.0, 80.0, 0, 0, 24.0, 0, YES };
+static ABPrefs gP = { YES, YES, YES, YES, YES, YES, YES, NO, 28.0, 80.0, 0, 0, 24.0, 0, NO };
 
 static id ABGet(NSString *key) {
     CFPropertyListRef v = CFPreferencesCopyAppValue((__bridge CFStringRef)key, CFSTR(AB_DOMAIN));
@@ -75,7 +75,7 @@ static void ABLoadPrefs(void) {
     gP.homeMethod = (int)ABNum(@"homeMethod", 0);
     gP.arrowOffset = MAX(0.0, MIN(80.0, ABNum(@"arrowOffset", 24.0)));
     gP.exitMode = (int)ABNum(@"exitMode", 0);
-    gP.universal = ABBool(@"universal", YES);
+    gP.universal = ABBool(@"universal", NO);
 
     gAppExcluded = NO;
     NSString *ex = ABGet(@"excluded");
@@ -286,6 +286,22 @@ static void ABRegisterHIDListener(void) {
     });
 }
 
+#pragma mark - Клавиатура (через first responder, а не через уведомления)
+
+@interface UIResponder (ABFirst)
+- (void)ab_captureFirst:(id)sender;
+@end
+static __weak UIResponder *gFirstResponder = nil;
+@implementation UIResponder (ABFirst)
+- (void)ab_captureFirst:(id)sender { gFirstResponder = self; }
+@end
+
+static UIResponder *ABFirstResponder(void) {
+    gFirstResponder = nil;
+    [[UIApplication sharedApplication] sendAction:@selector(ab_captureFirst:) to:nil from:nil forEvent:nil];
+    return gFirstResponder;
+}
+
 #pragma mark - Видимость
 
 static BOOL ABViewOnScreen(UIView *v, UIWindow *win) {
@@ -359,18 +375,6 @@ static BOOL ABBackInside(UIViewController *vc, UIWindow *win, int depth) {
     if (vc.childViewControllers.count == 0 && vc.isViewLoaded) {
         WKWebView *wv = ABFindWeb(vc.view, win);
         if (wv && wv.canGoBack) { [wv goBack]; return YES; }
-    }
-    return NO;
-}
-
-#pragma mark - Уровень 2: accessibilityPerformEscape (если приложение его реализует)
-
-static BOOL ABEscape(UIView *start) {
-    for (UIResponder *r = start; r; r = r.nextResponder) {
-        if ([r respondsToSelector:@selector(accessibilityPerformEscape)] && [r accessibilityPerformEscape]) {
-            ABLog(@"escape обработан в %@", NSStringFromClass([r class]));
-            return YES;
-        }
     }
     return NO;
 }
@@ -517,10 +521,9 @@ static void ABCopyDump(UIWindow *win) {
 
 #pragma mark - Корневой экран: выход (с подтверждением двойным свайпом, если нужно)
 
-static void ABShowToast(UIWindow *win) {
-    BOOL ru = [[NSLocale preferredLanguages].firstObject hasPrefix:@"ru"];
+static void ABShowToastText(UIWindow *win, NSString *text) {
     UILabel *l = [UILabel new];
-    l.text = ru ? @"Проведите ещё раз для выхода" : @"Swipe again to exit";
+    l.text = text;
     l.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
     l.textColor = [UIColor whiteColor];
     l.textAlignment = NSTextAlignmentCenter;
@@ -545,6 +548,16 @@ static void ABShowToast(UIWindow *win) {
     }];
 }
 
+static void ABShowToast(UIWindow *win) {
+    BOOL ru = [[NSLocale preferredLanguages].firstObject hasPrefix:@"ru"];
+    ABShowToastText(win, ru ? @"Проведите ещё раз для выхода" : @"Swipe again to exit");
+}
+
+// при включённой диагностике показывает, какой путь выбрал твик
+static void ABDebugToast(UIWindow *win, NSString *t) {
+    if (gP.debug) ABShowToastText(win, [@"AB: " stringByAppendingString:t]);
+}
+
 static void ABRootAction(UIWindow *win) {
     if (gP.rootAction != 0) return;
     BOOL confirm = (gP.exitMode == 1);
@@ -558,6 +571,7 @@ static void ABRootAction(UIWindow *win) {
         }
         last = 0;
     }
+    ABDebugToast(win, @"домой");
     notify_post(AB_HOME_NOTIFY);
 }
 
@@ -620,20 +634,25 @@ static UIView *ABFindSheet(UIView *v, UIWindow *win, int depth) {
 }
 
 static BOOL gReplayBusy = NO;
+static NSTimeInterval gReplayStart = 0;
 
 static void ABReplayChain(UIWindow *win) {
+    NSTimeInterval nowT = [NSProcessInfo processInfo].systemUptime;
+    if (gReplayBusy && nowT - gReplayStart > 4.0) gReplayBusy = NO;   // защита от залипания
     if (!gP.universal || gReplayBusy || win.bounds.size.width > win.bounds.size.height) {
         ABRootAction(win);
         return;
     }
     gReplayBusy = YES;
+    gReplayStart = nowT;
+    ABDebugToast(win, @"эмуляция свайпа");
     __weak UIWindow *weakWin = win;
     NSUInteger fp0 = ABFingerprint(win);
 
     // а) родной свайп от левого края (его понимает почти любое приложение)
     ABSendCmd(1, 0, 0.5);
 
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.95 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         UIWindow *w = weakWin;
         if (!w || ABFingerprint(w) != fp0) { gReplayBusy = NO; return; }   // приложение вернулось назад само
 
@@ -644,7 +663,7 @@ static void ABReplayChain(UIWindow *win) {
         NSUInteger fp1 = ABFingerprint(w);
         ABSendCmd(2, 0.5, (r.origin.y / 2.0) / w.bounds.size.height);
 
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             UIWindow *w2 = weakWin;
             gReplayBusy = NO;
             if (!w2 || ABFingerprint(w2) != fp1) return;
@@ -656,26 +675,38 @@ static void ABReplayChain(UIWindow *win) {
 #pragma mark - Действие "Назад"
 
 static void ABPerformBack(UIWindow *win) {
-    // 0. Клавиатура
-    if (gKeyboardVisible) {
+    // 0. Клавиатура: только если реально есть поле ввода в фокусе
+    UIResponder *fr = ABFirstResponder();
+    if (fr && [fr conformsToProtocol:@protocol(UIKeyInput)]) {
+        ABDebugToast(win, @"клавиатура");
         [win endEditing:YES];
         return;
     }
 
     // 1. Стандартные контроллеры UIKit
-    if (ABBackInside(win.rootViewController, win, 0)) return;
+    if (ABBackInside(win.rootViewController, win, 0)) {
+        ABDebugToast(win, @"UIKit");
+        return;
+    }
 
-    // 2. Своя навигация приложения: escape-жест
-    CGPoint c = CGPointMake(CGRectGetMidX(win.bounds), CGRectGetMidY(win.bounds));
-    UIView *hit = [win hitTest:c withEvent:nil];
-    if (hit && ABEscape(hit)) return;
-
-    // 3. Кнопка "Назад"/"Закрыть" в видимом интерфейсе
+    // 2. Кнопка "Назад"/"Закрыть" в интерфейсе (с проверкой, что экран изменился)
     int budget = 6000;
     UIView *btn = ABFindBackButton(win, win, &budget);
-    if (btn && ABActivate(btn)) return;
+    if (btn) {
+        NSUInteger fp0 = ABFingerprint(win);
+        if (ABActivate(btn)) {
+            ABDebugToast(win, @"кнопка");
+            __weak UIWindow *ww = win;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                UIWindow *w = ww;
+                if (!w || ABFingerprint(w) != fp0) return;
+                ABReplayChain(w);
+            });
+            return;
+        }
+    }
 
-    // 4. Универсально: родной свайп назад / закрытие панели, иначе выход
+    // 3. Универсально: родной свайп назад / закрытие панели, иначе выход
     if (gP.debug) ABCopyDump(win);
     ABReplayChain(win);
 }
