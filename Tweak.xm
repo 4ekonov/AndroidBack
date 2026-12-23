@@ -24,6 +24,8 @@
 #define AB_HOME_NOTIFY  "com.androidback.gohome"
 #define AB_HID_NOTIFY   "com.androidback.hid"
 #define AB_REPORT_NOTIFY "com.androidback.report"
+#define AB_STATE_NOTIFY  "com.androidback.prefs"
+#define AB_EXCL_NOTIFY   "com.androidback.excluded"
 #define AB_TAG          0x41424B
 #define AB_LOG_PATH     @"/var/tmp/AndroidBack.log"
 
@@ -61,6 +63,8 @@ static double ABNum(NSString *k, double d) {
     return [v respondsToSelector:@selector(doubleValue)] ? [v doubleValue] : d;
 }
 
+static void ABApplyPublishedPrefs(void);
+
 static void ABLoadPrefs(void) {
     CFPreferencesAppSynchronize(CFSTR(AB_DOMAIN));
     gP.enabled   = ABBool(@"enabled", YES);
@@ -88,13 +92,100 @@ static void ABLoadPrefs(void) {
             if (s.length && [s caseInsensitiveCompare:bid] == NSOrderedSame) { gAppExcluded = YES; break; }
         }
     }
+    if (!gIsSpringBoard) ABApplyPublishedPrefs();
+}
+
+static uint64_t ABHash(NSString *str, uint64_t seed) {
+    uint64_t h = 1469598103934665603ULL ^ seed;
+    const char *c = [[str lowercaseString] UTF8String];
+    while (c && *c) { h ^= (uint8_t)*c++; h *= 1099511628211ULL; }
+    return h;
+}
+
+// SpringBoard читает настройки и раздаёт их приложениям через состояние Darwin-уведомления
+// (песочница не даёт сторонним приложениям читать нашу plist)
+static void ABPublishPrefs(void) {
+    uint64_t st = 1ULL << 9;
+    if (gP.enabled)   st |= 1ULL << 0;
+    if (gP.left)      st |= 1ULL << 1;
+    if (gP.right)     st |= 1ULL << 2;
+    if (gP.fling)     st |= 1ULL << 3;
+    if (gP.haptics)   st |= 1ULL << 4;
+    if (gP.animation) st |= 1ULL << 5;
+    if (gP.exclusive) st |= 1ULL << 6;
+    if (gP.debug)     st |= 1ULL << 7;
+    if (gP.universal) st |= 1ULL << 8;
+    st |= (uint64_t)MAX(0, MIN(63,  (int)lround(gP.edge)))        << 10;
+    st |= (uint64_t)MAX(0, MIN(255, (int)lround(gP.trigger)))     << 16;
+    st |= (uint64_t)MAX(0, MIN(127, (int)lround(gP.arrowOffset))) << 24;
+    st |= (uint64_t)(gP.rootAction & 3) << 31;
+    st |= (uint64_t)(gP.homeMethod & 7) << 33;
+    st |= (uint64_t)(gP.exitMode & 3)   << 36;
+
+    uint64_t bloom = 0;
+    NSString *ex = ABGet(@"excluded");
+    if ([ex isKindOfClass:[NSString class]]) {
+        NSCharacterSet *sep = [NSCharacterSet characterSetWithCharactersInString:@", \n\t;"];
+        for (NSString *b in [ex componentsSeparatedByCharactersInSet:sep]) {
+            if (!b.length) continue;
+            bloom |= 1ULL << (ABHash(b, 1) % 64);
+            bloom |= 1ULL << (ABHash(b, 2) % 64);
+        }
+    }
+    static int tok = -1, tokEx = -1;
+    if (tok < 0)   notify_register_check(AB_STATE_NOTIFY, &tok);
+    if (tokEx < 0) notify_register_check(AB_EXCL_NOTIFY, &tokEx);
+    if (tokEx >= 0) notify_set_state(tokEx, bloom);
+    if (tok >= 0)   notify_set_state(tok, st);
+    notify_post(AB_STATE_NOTIFY);
+}
+
+// В приложении: берём настройки из состояния, которое выставил SpringBoard
+static void ABApplyPublishedPrefs(void) {
+    int tok = -1;
+    if (notify_register_check(AB_STATE_NOTIFY, &tok) != NOTIFY_STATUS_OK) return;
+    uint64_t st = 0;
+    notify_get_state(tok, &st);
+    notify_cancel(tok);
+    if (!(st & (1ULL << 9))) return;      // SpringBoard ещё ничего не раздал
+    gP.enabled   = (st >> 0) & 1;
+    gP.left      = (st >> 1) & 1;
+    gP.right     = (st >> 2) & 1;
+    gP.fling     = (st >> 3) & 1;
+    gP.haptics   = (st >> 4) & 1;
+    gP.animation = (st >> 5) & 1;
+    gP.exclusive = (st >> 6) & 1;
+    gP.debug     = (st >> 7) & 1;
+    gP.universal = (st >> 8) & 1;
+    gP.edge        = MAX(10.0, (CGFloat)((st >> 10) & 63));
+    gP.trigger     = MAX(40.0, (CGFloat)((st >> 16) & 255));
+    gP.arrowOffset = (CGFloat)((st >> 24) & 127);
+    gP.rootAction  = (int)((st >> 31) & 3);
+    gP.homeMethod  = (int)((st >> 33) & 7);
+    gP.exitMode    = (int)((st >> 36) & 3);
+
+    int tokEx = -1;
+    NSString *bid = [[NSBundle mainBundle] bundleIdentifier];
+    if (bid.length && notify_register_check(AB_EXCL_NOTIFY, &tokEx) == NOTIFY_STATUS_OK) {
+        uint64_t bloom = 0;
+        notify_get_state(tokEx, &bloom);
+        notify_cancel(tokEx);
+        uint64_t b1 = 1ULL << (ABHash(bid, 1) % 64), b2 = 1ULL << (ABHash(bid, 2) % 64);
+        if ((bloom & b1) && (bloom & b2)) gAppExcluded = YES;
+    }
 }
 
 static void ABRegisterPrefsNotify(void) {
-    static int tok;
+    static int tok, tok2;
     notify_register_dispatch(AB_PREFS_NOTIFY, &tok, dispatch_get_main_queue(), ^(int t) {
         ABLoadPrefs();
+        if (gIsSpringBoard) ABPublishPrefs();
     });
+    if (!gIsSpringBoard) {
+        notify_register_dispatch(AB_STATE_NOTIFY, &tok2, dispatch_get_main_queue(), ^(int t) {
+            ABLoadPrefs();
+        });
+    }
 }
 
 #pragma mark - Лог (только SpringBoard, включается в настройках)
@@ -289,6 +380,7 @@ static NSString *ABStepName(int c) {
         case 6: return @"тап над панелью СРАБОТАЛ";
         case 7: return @"свайп вниз по оверлею СРАБОТАЛ";
         case 8: return @"ничего не нашлось -> выход домой";
+        case 9: return @"вернулись на первую вкладку";
     }
     return @"?";
 }
@@ -402,7 +494,14 @@ static BOOL ABBackInside(UIViewController *vc, UIWindow *win, int depth) {
         return NO;
     }
     if ([vc isKindOfClass:[UITabBarController class]]) {
-        return ABBackInside(((UITabBarController *)vc).selectedViewController, win, depth + 1);
+        UITabBarController *tbc = (UITabBarController *)vc;
+        if (ABBackInside(tbc.selectedViewController, win, depth + 1)) return YES;
+        // Android: "назад" на не-главной вкладке возвращает на главную
+        if (tbc.viewControllers.count > 1 && tbc.selectedIndex != 0 && tbc.selectedIndex != NSNotFound) {
+            tbc.selectedIndex = 0;
+            return YES;
+        }
+        return NO;
     }
     for (UIViewController *c in [vc.childViewControllers reverseObjectEnumerator]) {
         if (!ABVCVisible(c, win)) continue;
@@ -615,18 +714,38 @@ static void ABRootAction(UIWindow *win) {
 
 #pragma mark - Уровень 4: универсальная эмуляция родного свайпа назад
 
-static NSUInteger ABFPWalk(UIView *v, int *budget, NSUInteger h) {
-    if ((*budget)-- <= 0 || v.hidden || v.tag == AB_TAG) return h;
-    h = (h * 1099511628211ULL) ^ (NSUInteger)(__bridge void *)v;
-    h = (h * 1099511628211ULL) ^ (NSUInteger)v.subviews.count;
-    for (UIView *sub in v.subviews) h = ABFPWalk(sub, budget, h);
+static inline NSUInteger ABMix(NSUInteger h, NSUInteger v) { return (h ^ v) * 1099511628211ULL; }
+
+// Структура видимых вью. Содержимое прокручиваемых списков (ленты, чаты, видео) НЕ учитывается,
+// иначе постоянно меняющийся контент выглядит как "приложение отреагировало".
+static NSUInteger ABFPWalk(UIView *v, int depth, int *budget, NSUInteger h) {
+    if ((*budget)-- <= 0 || depth > 9 || v.hidden || v.tag == AB_TAG) return h;
+    h = ABMix(h, (NSUInteger)(__bridge void *)v);
+    if ([v isKindOfClass:[UIScrollView class]]) return h;
+    h = ABMix(h, (NSUInteger)v.subviews.count);
+    for (UIView *sub in v.subviews) h = ABFPWalk(sub, depth + 1, budget, h);
     return h;
 }
 
-// "Отпечаток" структуры видимых вью: если после жеста он изменился, приложение отреагировало
+// Дерево контроллеров: стеки навигации, дочерние, показанные поверх, выбранные вкладки
+static NSUInteger ABFPVC(UIViewController *vc, int depth, NSUInteger h) {
+    if (!vc || depth > 12) return h;
+    h = ABMix(h, (NSUInteger)(__bridge void *)vc);
+    if ([vc isKindOfClass:[UINavigationController class]]) {
+        for (UIViewController *c in ((UINavigationController *)vc).viewControllers) {
+            h = ABMix(h, (NSUInteger)(__bridge void *)c);
+        }
+    }
+    if ([vc isKindOfClass:[UITabBarController class]]) h = ABMix(h, ((UITabBarController *)vc).selectedIndex);
+    for (UIViewController *c in vc.childViewControllers) h = ABFPVC(c, depth + 1, h);
+    if (vc.presentedViewController) h = ABFPVC(vc.presentedViewController, depth + 1, ABMix(h, 77));
+    return h;
+}
+
 static NSUInteger ABFingerprint(UIWindow *win) {
     int budget = 2500;
-    return ABFPWalk(win, &budget, 1469598103934665603ULL);
+    NSUInteger a = ABFPWalk(win, 0, &budget, 1469598103934665603ULL);
+    return ABFPVC(win.rootViewController, 0, ABMix(a, 99));
 }
 
 static void ABSendCmd(int cmd, CGFloat nx, CGFloat ny) {
@@ -640,7 +759,7 @@ static void ABSendCmd(int cmd, CGFloat nx, CGFloat ny) {
                     | (uint64_t)(uint16_t)lround(nx * 65535.0);
         notify_set_state(token, st);
     }
-    gIgnoreUntil = [NSProcessInfo processInfo].systemUptime + 1.4;
+    gIgnoreUntil = [NSProcessInfo processInfo].systemUptime + (cmd == 2 ? 0.35 : 0.65);
     notify_post(AB_HID_NOTIFY);
 }
 
@@ -715,70 +834,185 @@ static UIView *ABFindWindowOverlay(UIWindow *win) {
     return nil;
 }
 
+// UITabBar, не привязанный к UITabBarController (самописные контейнеры): первая вкладка
+static BOOL ABBackToFirstTabBar(UIView *v, UIWindow *win, int depth, int *budget) {
+    if (depth > 40 || (*budget)-- <= 0 || v.hidden || v.alpha < 0.01 || v.tag == AB_TAG) return NO;
+    if ([v isKindOfClass:[UITabBar class]] && ABViewOnScreen(v, win)) {
+        UITabBar *tb = (UITabBar *)v;
+        UITabBarItem *first = tb.items.firstObject;
+        if (tb.items.count > 1 && first && tb.selectedItem && tb.selectedItem != first) {
+            tb.selectedItem = first;
+            if ([tb.delegate respondsToSelector:@selector(tabBar:didSelectItem:)]) [tb.delegate tabBar:tb didSelectItem:first];
+            return YES;
+        }
+        return NO;
+    }
+    for (UIView *sub in [v.subviews reverseObjectEnumerator]) {
+        if (ABBackToFirstTabBar(sub, win, depth + 1, budget)) return YES;
+    }
+    return NO;
+}
+
+#pragma mark - Самописная панель вкладок (TikTok, Instagram и т.п.)
+
+static BOOL ABIsSelectedView(UIView *v) {
+    if ([v isKindOfClass:[UIControl class]] && ((UIControl *)v).isSelected) return YES;
+    return (v.accessibilityTraits & UIAccessibilityTraitSelected) != 0;
+}
+
+static BOOL ABSelectedDeep(UIView *v, int depth) {
+    if (ABIsSelectedView(v)) return YES;
+    if (depth <= 0) return NO;
+    for (UIView *sub in v.subviews) if (ABSelectedDeep(sub, depth - 1)) return YES;
+    return NO;
+}
+
+static void ABCollectBottom(UIView *v, UIWindow *win, NSMutableArray<UIView *> *out, int depth, int *budget) {
+    if (depth > 30 || (*budget)-- <= 0 || v.hidden || v.alpha < 0.05 || v.tag == AB_TAG) return;
+    CGFloat W = win.bounds.size.width, H = win.bounds.size.height;
+    if (v != win && v.userInteractionEnabled) {
+        CGRect r = [v convertRect:v.bounds toView:win];
+        if (r.size.width >= 24 && r.size.width <= W * 0.35 && r.size.height >= 30 && r.size.height <= 110 &&
+            CGRectGetMidY(r) >= H * 0.86 && CGRectGetMaxY(r) <= H + 1 &&
+            ([v isKindOfClass:[UIControl class]] || v.accessibilityLabel.length || v.gestureRecognizers.count)) {
+            [out addObject:v];
+            return;
+        }
+    }
+    for (UIView *sub in v.subviews) ABCollectBottom(sub, win, out, depth + 1, budget);
+}
+
+// Нижний ряд из 3-7 кнопок = панель вкладок. Если выбрана не первая, возвращаем первую.
+static UIView *ABFindFirstTabToTap(UIWindow *win) {
+    NSMutableArray<UIView *> *c = [NSMutableArray array];
+    int budget = 6000;
+    ABCollectBottom(win, win, c, 0, &budget);
+    if (c.count < 3) return nil;
+
+    NSMutableArray<UIView *> *best = nil;
+    for (UIView *a in c) {
+        CGFloat ay = CGRectGetMidY([a convertRect:a.bounds toView:win]);
+        NSMutableArray<UIView *> *band = [NSMutableArray array];
+        for (UIView *o in c) {
+            if (fabs(CGRectGetMidY([o convertRect:o.bounds toView:win]) - ay) < 8) [band addObject:o];
+        }
+        if (band.count > best.count) best = band;
+    }
+    if (best.count < 3 || best.count > 7) return nil;
+
+    [best sortUsingComparator:^NSComparisonResult(UIView *x, UIView *y) {
+        CGFloat ax = CGRectGetMidX([x convertRect:x.bounds toView:win]);
+        CGFloat bx = CGRectGetMidX([y convertRect:y.bounds toView:win]);
+        return ax < bx ? NSOrderedAscending : NSOrderedDescending;
+    }];
+    CGFloat minX = CGRectGetMidX([best.firstObject convertRect:[best.firstObject bounds] toView:win]);
+    CGFloat maxX = CGRectGetMidX([best.lastObject convertRect:[best.lastObject bounds] toView:win]);
+    if (maxX - minX < win.bounds.size.width * 0.45) return nil;
+
+    BOOL anySelected = NO;
+    for (UIView *t in best) if (ABSelectedDeep(t, 2)) { anySelected = YES; break; }
+    if (!anySelected || ABSelectedDeep(best.firstObject, 2)) return nil;   // состояние не видно или уже на первой
+    return best.firstObject;
+}
+
+#pragma mark - Цепочка стадий (каждая проверяется; выход домой всегда последний)
+
 static BOOL gReplayBusy = NO;
 static NSTimeInterval gReplayStart = 0;
+static BOOL gTabStepDisabled = NO;
+static NSUInteger gFailSigs[6];
+static int gFailIdx = 0;
 
-static void ABOverlayStage(UIWindow *w) {
-    if (ABFindWindowOverlay(w)) {
-        NSUInteger fp = ABFingerprint(w);
-        ABDebugToast(w, @"свайп вниз");
-        ABSendCmd(3, 0.5, 0.3);
-        __weak UIWindow *ww = w;
-        ABAfter(0.6, ^{
-            UIWindow *w3 = ww;
+static BOOL ABSigKnownFail(NSUInteger s) {
+    for (int i = 0; i < 6; i++) if (gFailSigs[i] == s) return YES;
+    return NO;
+}
+static void ABSigAddFail(NSUInteger s) {
+    if (!ABSigKnownFail(s)) gFailSigs[gFailIdx++ % 6] = s;
+}
+
+static void ABRunStage(UIWindow *win, int stage, NSUInteger sig0) {
+    if (!win) { gReplayBusy = NO; return; }
+    __weak UIWindow *ww = win;
+    NSUInteger fp = ABFingerprint(win);
+    BOOL canHID = gP.universal && win.bounds.size.width < win.bounds.size.height;
+    CGFloat W = win.bounds.size.width, H = win.bounds.size.height;
+
+    switch (stage) {
+        case 0: {   // родной свайп от левого края (его понимает почти любое приложение)
+            if (!canHID || ABSigKnownFail(sig0)) break;   // на этом экране уже проверяли: сразу дальше
+            ABDebugToast(win, @"эмуляция свайпа");
+            ABSendCmd(1, 0, 0.5);
+            ABAfter(0.5, ^{
+                UIWindow *w = ww;
+                if (!w) { gReplayBusy = NO; return; }
+                if (ABFingerprint(w) != fp) { ABReport(5); gReplayBusy = NO; return; }
+                ABSigAddFail(sig0);
+                ABRunStage(w, 1, sig0);
+            });
+            return;
+        }
+        case 1: {   // нижняя панель (комментарии, шиты): тап над ней
+            UIView *sheet = canHID ? ABFindSheet(win, win, 0) : nil;
+            if (!sheet) break;
+            CGRect r = [sheet convertRect:sheet.bounds toView:win];
+            ABDebugToast(win, @"тап над панелью");
+            ABSendCmd(2, 0.5, (r.origin.y / 2.0) / H);
+            ABAfter(0.5, ^{
+                UIWindow *w = ww;
+                if (!w) { gReplayBusy = NO; return; }
+                if (ABFingerprint(w) != fp) { ABReport(6); gReplayBusy = NO; return; }
+                ABRunStage(w, 2, sig0);
+            });
+            return;
+        }
+        case 2: {   // полноэкранный оверлей (просмотр фото): свайп вниз
+            if (!canHID || !ABFindWindowOverlay(win)) break;
+            ABDebugToast(win, @"свайп вниз");
+            ABSendCmd(3, 0.5, 0.3);
+            ABAfter(0.5, ^{
+                UIWindow *w = ww;
+                if (!w) { gReplayBusy = NO; return; }
+                if (ABFingerprint(w) != fp) { ABReport(7); gReplayBusy = NO; return; }
+                ABRunStage(w, 3, sig0);
+            });
+            return;
+        }
+        case 3: {   // не на главной вкладке: нажать первую вкладку
+            if (!canHID || gTabStepDisabled) break;
+            UIView *tab = ABFindFirstTabToTap(win);
+            if (!tab) break;
+            CGRect r = [tab convertRect:tab.bounds toView:win];
+            __weak UIView *wt = tab;
+            ABDebugToast(win, @"на главную вкладку");
+            ABSendCmd(2, CGRectGetMidX(r) / W, CGRectGetMidY(r) / H);
+            ABAfter(0.5, ^{
+                UIWindow *w = ww;
+                if (!w) { gReplayBusy = NO; return; }
+                UIView *t = wt;
+                if ((t && ABSelectedDeep(t, 2)) || ABFingerprint(w) != fp) { ABReport(9); gReplayBusy = NO; return; }
+                gTabStepDisabled = YES;       // нажатие не подействовало: больше не пробуем в этом приложении
+                ABRunStage(w, 4, sig0);
+            });
+            return;
+        }
+        default: {  // больше некуда возвращаться
             gReplayBusy = NO;
-            if (!w3) return;
-            if (ABFingerprint(w3) != fp) { ABReport(7); return; }
             ABReport(8);
-            ABRootAction(w3);
-        });
-        return;
+            ABRootAction(win);
+            return;
+        }
     }
-    gReplayBusy = NO;
-    ABReport(8);
-    ABRootAction(w);
+    ABRunStage(win, stage + 1, sig0);   // шаг неприменим: сразу следующий
 }
 
 static void ABReplayChain(UIWindow *win) {
     NSTimeInterval nowT = [NSProcessInfo processInfo].systemUptime;
     if (gReplayBusy && nowT - gReplayStart > 4.0) gReplayBusy = NO;   // защита от залипания
-    if (!gP.universal || gReplayBusy || win.bounds.size.width > win.bounds.size.height) {
-        ABReport(8);
-        ABRootAction(win);
-        return;
-    }
+    if (gReplayBusy) return;
     gReplayBusy = YES;
     gReplayStart = nowT;
-    __weak UIWindow *weakWin = win;
-    NSUInteger fp0 = ABFingerprint(win);
-    ABDebugToast(win, @"эмуляция свайпа");
-
-    // а) родной свайп от левого края (его понимает почти любое приложение)
-    ABSendCmd(1, 0, 0.5);
-
-    ABAfter(0.6, ^{
-        UIWindow *w = weakWin;
-        if (!w) { gReplayBusy = NO; return; }
-        if (ABFingerprint(w) != fp0) { ABReport(5); gReplayBusy = NO; return; }   // приложение вернулось назад само
-
-        // б) нижняя панель: тап по области над ней (комментарии, шиты)
-        UIView *sheet = ABFindSheet(w, w, 0);
-        if (sheet) {
-            CGRect r = [sheet convertRect:sheet.bounds toView:w];
-            NSUInteger fp1 = ABFingerprint(w);
-            ABDebugToast(w, @"тап над панелью");
-            ABSendCmd(2, 0.5, (r.origin.y / 2.0) / w.bounds.size.height);
-            ABAfter(0.6, ^{
-                UIWindow *w2 = weakWin;
-                if (!w2) { gReplayBusy = NO; return; }
-                if (ABFingerprint(w2) != fp1) { ABReport(6); gReplayBusy = NO; return; }
-                ABOverlayStage(w2);
-            });
-            return;
-        }
-        // в) полноэкранный оверлей (просмотр фото): свайп вниз
-        ABOverlayStage(w);
-    });
+    ABRunStage(win, 0, ABFingerprint(win));
 }
 
 #pragma mark - Действие "Назад"
@@ -805,6 +1039,14 @@ static void ABPerformBack(UIWindow *win) {
     if (ABBackViaViews(win, win, 0, &vb)) {
         ABDebugToast(win, @"pop (по вью)");
         ABReport(3);
+        return;
+    }
+
+    // 1в. UITabBar вне UITabBarController: вернуться на первую вкладку
+    int tbb = 8000;
+    if (ABBackToFirstTabBar(win, win, 0, &tbb)) {
+        ABDebugToast(win, @"первая вкладка");
+        ABReport(9);
         return;
     }
 
@@ -1134,11 +1376,13 @@ static void ABAttach(UIWindow *w) {
 
 %ctor {
     @autoreleasepool {
-        ABLoadPrefs();
         NSString *proc = [[NSProcessInfo processInfo] processName];
+        gIsSpringBoard = [proc isEqualToString:@"SpringBoard"];   // до чтения настроек
+        ABLoadPrefs();
 
         if ([proc isEqualToString:@"SpringBoard"]) {
             gIsSpringBoard = YES;
+            ABPublishPrefs();
             ABRegisterHomeListener();
             ABRegisterHIDListener();
             ABRegisterReportListener();
