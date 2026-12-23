@@ -1,7 +1,7 @@
 Package: com.androidback.tweak
 Name: AndroidBack
 Depends: mobilesubstrate, preferenceloader, firmware (>= 15.0)
-Version: 1.2.0
+Version: 1.4.0
 Architecture: iphoneos-arm
 Description: Android-style back swipe from both screen edges
 Maintainer: you
