@@ -347,7 +347,7 @@ static void ABHIDAfter(double sec, dispatch_block_t b) {
 // Перетаскивание пальцем из (x0,y0) в (x1,y1), координаты нормализованы
 static void ABHIDDrag(double x0, double y0, double x1, double y1, double dur) {
     if (!ABHIDInit()) { ABLog(@"HID недоступен"); return; }
-    const int steps = 14;
+    int steps = MAX(6, (int)(dur / 0.016));
     ABHIDSend(x0, y0, 0);
     for (int i = 1; i <= steps; i++) {
         double k = (double)i / steps;
@@ -360,7 +360,7 @@ static void ABHIDDrag(double x0, double y0, double x1, double y1, double dur) {
 // Свайп от левого края вправо, как делает палец
 static void ABHIDSwipeBack(void) {
     ABLog(@"эмуляция свайпа назад");
-    ABHIDDrag(0.008, 0.5, 0.708, 0.5, 0.24);
+    ABHIDDrag(0.008, 0.5, 0.708, 0.5, 0.12);
 }
 
 static void ABHIDTap(double nx, double ny) {
@@ -380,6 +380,7 @@ static NSString *ABStepName(int c) {
         case 6: return @"тап над панелью СРАБОТАЛ";
         case 7: return @"свайп вниз по оверлею СРАБОТАЛ";
         case 8: return @"ничего не нашлось -> выход домой";
+        case 10: return @"свайп вниз по панели СРАБОТАЛ";
         case 9: return @"вернулись на первую вкладку";
     }
     return @"?";
@@ -411,7 +412,7 @@ static void ABRegisterHIDListener(void) {
         double ny = (double)((st >> 16) & 0xFFFF) / 65535.0;
         ABLog(@"hid cmd=%d nx=%.3f ny=%.3f", cmd, nx, ny);
         if (cmd == 2) ABHIDTap(nx, ny);
-        else if (cmd == 3) { ABLog(@"эмуляция свайпа вниз"); ABHIDDrag(nx, ny, nx, MIN(0.92, ny + 0.5), 0.22); }
+        else if (cmd == 3) { ABLog(@"эмуляция свайпа вниз"); ABHIDDrag(nx, ny, nx, MIN(0.92, ny + 0.5), 0.14); }
         else ABHIDSwipeBack();
     });
 }
@@ -931,34 +932,63 @@ static void ABSigAddFail(NSUInteger s) {
     if (!ABSigKnownFail(s)) gFailSigs[gFailIdx++ % 6] = s;
 }
 
+// Нижняя панель по тому, что реально лежит под пальцем в нижней части экрана
+// (комментарии TikTok и подобные: у них нет ни скругления, ни системных признаков шита)
+static UIView *ABFindPanelByHit(UIWindow *win) {
+    CGFloat W = win.bounds.size.width, H = win.bounds.size.height;
+    UIView *hit = [win hitTest:CGPointMake(W * 0.5, H * 0.78) withEvent:nil];
+    UIView *best = nil;
+    for (UIView *v = hit; v && v != win; v = v.superview) {
+        CGRect r = [v convertRect:v.bounds toView:win];
+        if (r.size.width >= W * 0.85 && r.size.height >= H * 0.2 && r.size.height <= H * 0.85 &&
+            r.origin.y >= H * 0.18 && CGRectGetMaxY(r) >= H * 0.9) best = v;
+    }
+    return best;
+}
+
+// Самообучение: если в этом приложении эмуляция свайпа ни разу не сработала, перестаём тратить на неё время
+static BOOL ABReplayWorthTrying(void) {
+    static int skipped = 0;
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    if ([d integerForKey:@"AB_replayOK"] > 0 || [d integerForKey:@"AB_replayFail"] < 3) return YES;
+    return (++skipped % 6) == 0;       // изредка проверяем снова
+}
+static void ABStatInc(NSString *k) {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    [d setInteger:[d integerForKey:k] + 1 forKey:k];
+}
+
 static void ABRunStage(UIWindow *win, int stage, NSUInteger sig0) {
     if (!win) { gReplayBusy = NO; return; }
     __weak UIWindow *ww = win;
     NSUInteger fp = ABFingerprint(win);
     BOOL canHID = gP.universal && win.bounds.size.width < win.bounds.size.height;
     CGFloat W = win.bounds.size.width, H = win.bounds.size.height;
+    const NSUInteger kPanelSalt = 0xA5A5A5;
 
     switch (stage) {
         case 0: {   // родной свайп от левого края (его понимает почти любое приложение)
-            if (!canHID || ABSigKnownFail(sig0)) break;   // на этом экране уже проверяли: сразу дальше
+            if (!canHID || ABSigKnownFail(sig0) || !ABReplayWorthTrying()) break;
             ABDebugToast(win, @"эмуляция свайпа");
             ABSendCmd(1, 0, 0.5);
-            ABAfter(0.5, ^{
+            ABAfter(0.32, ^{
                 UIWindow *w = ww;
                 if (!w) { gReplayBusy = NO; return; }
-                if (ABFingerprint(w) != fp) { ABReport(5); gReplayBusy = NO; return; }
+                if (ABFingerprint(w) != fp) { ABStatInc(@"AB_replayOK"); ABReport(5); gReplayBusy = NO; return; }
+                ABStatInc(@"AB_replayFail");
                 ABSigAddFail(sig0);
                 ABRunStage(w, 1, sig0);
             });
             return;
         }
         case 1: {   // нижняя панель (комментарии, шиты): тап над ней
-            UIView *sheet = canHID ? ABFindSheet(win, win, 0) : nil;
-            if (!sheet) break;
-            CGRect r = [sheet convertRect:sheet.bounds toView:win];
+            if (!canHID || ABSigKnownFail(sig0 ^ kPanelSalt)) break;
+            UIView *panel = ABFindSheet(win, win, 0) ?: ABFindPanelByHit(win);
+            if (!panel) break;
+            CGRect r = [panel convertRect:panel.bounds toView:win];
             ABDebugToast(win, @"тап над панелью");
             ABSendCmd(2, 0.5, (r.origin.y / 2.0) / H);
-            ABAfter(0.5, ^{
+            ABAfter(0.35, ^{
                 UIWindow *w = ww;
                 if (!w) { gReplayBusy = NO; return; }
                 if (ABFingerprint(w) != fp) { ABReport(6); gReplayBusy = NO; return; }
@@ -966,19 +996,35 @@ static void ABRunStage(UIWindow *win, int stage, NSUInteger sig0) {
             });
             return;
         }
-        case 2: {   // полноэкранный оверлей (просмотр фото): свайп вниз
-            if (!canHID || !ABFindWindowOverlay(win)) break;
-            ABDebugToast(win, @"свайп вниз");
-            ABSendCmd(3, 0.5, 0.3);
-            ABAfter(0.5, ^{
+        case 2: {   // та же панель: потянуть вниз за верхнюю часть (закрывается жестом)
+            if (!canHID || ABSigKnownFail(sig0 ^ kPanelSalt)) break;
+            UIView *panel = ABFindSheet(win, win, 0) ?: ABFindPanelByHit(win);
+            if (!panel) break;
+            CGRect r = [panel convertRect:panel.bounds toView:win];
+            ABDebugToast(win, @"свайп вниз по панели");
+            ABSendCmd(3, 0.5, MIN(0.9, (r.origin.y + 36.0) / H));
+            ABAfter(0.4, ^{
                 UIWindow *w = ww;
                 if (!w) { gReplayBusy = NO; return; }
-                if (ABFingerprint(w) != fp) { ABReport(7); gReplayBusy = NO; return; }
+                if (ABFingerprint(w) != fp) { ABReport(10); gReplayBusy = NO; return; }
+                ABSigAddFail(sig0 ^ kPanelSalt);
                 ABRunStage(w, 3, sig0);
             });
             return;
         }
-        case 3: {   // не на главной вкладке: нажать первую вкладку
+        case 3: {   // полноэкранный оверлей (просмотр фото): свайп вниз
+            if (!canHID || !ABFindWindowOverlay(win)) break;
+            ABDebugToast(win, @"свайп вниз");
+            ABSendCmd(3, 0.5, 0.3);
+            ABAfter(0.4, ^{
+                UIWindow *w = ww;
+                if (!w) { gReplayBusy = NO; return; }
+                if (ABFingerprint(w) != fp) { ABReport(7); gReplayBusy = NO; return; }
+                ABRunStage(w, 4, sig0);
+            });
+            return;
+        }
+        case 4: {   // не на главной вкладке: нажать первую вкладку
             if (!canHID || gTabStepDisabled) break;
             UIView *tab = ABFindFirstTabToTap(win);
             if (!tab) break;
@@ -986,24 +1032,24 @@ static void ABRunStage(UIWindow *win, int stage, NSUInteger sig0) {
             __weak UIView *wt = tab;
             ABDebugToast(win, @"на главную вкладку");
             ABSendCmd(2, CGRectGetMidX(r) / W, CGRectGetMidY(r) / H);
-            ABAfter(0.5, ^{
+            ABAfter(0.35, ^{
                 UIWindow *w = ww;
                 if (!w) { gReplayBusy = NO; return; }
                 UIView *t = wt;
                 if ((t && ABSelectedDeep(t, 2)) || ABFingerprint(w) != fp) { ABReport(9); gReplayBusy = NO; return; }
                 gTabStepDisabled = YES;       // нажатие не подействовало: больше не пробуем в этом приложении
-                ABRunStage(w, 4, sig0);
+                ABRunStage(w, 5, sig0);
             });
             return;
         }
-        default: {  // больше некуда возвращаться
+        default: {  // больше некуда возвращаться: выход сразу
             gReplayBusy = NO;
             ABReport(8);
             ABRootAction(win);
             return;
         }
     }
-    ABRunStage(win, stage + 1, sig0);   // шаг неприменим: сразу следующий
+    ABRunStage(win, stage + 1, sig0);   // шаг неприменим: сразу следующий, без ожидания
 }
 
 static void ABReplayChain(UIWindow *win) {
